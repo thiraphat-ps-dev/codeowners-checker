@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>CODEOWNERS Checker: which line owns each file, and why</title>
+<meta name="description" content="Paste a GitHub CODEOWNERS file and a list of changed paths. See who owns each file, which line won and which lines lost, files with no owner, and problems in the file. Runs entirely in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23257de0'/%3E%3Cpath d='M9 16.5l4.5 4.5L23 11' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f6f6f4;
+    --surface-1: #ffffff;
+    --surface-2: #f1f1ee;
+    --border: #e3e3e0;
+    --text-primary: #191919;
+    --text-secondary: #666666;
+    --accent: #257de0;
+    --got: #b3261e;
+    --got-bg: #fdecea;
+    --want: #0b6b2a;
+    --want-bg: #e7f5ea;
+    --warn: #8a5a00;
+    --warn-bg: #fff4d6;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      color-scheme: dark;
+      --page: #111111;
+      --surface-1: #191919;
+      --surface-2: #222222;
+      --border: #2e2e2e;
+      --text-primary: #f2f2f2;
+      --text-secondary: #a3a3a3;
+      --accent: #5aa2f0;
+      --got: #ff8a80;
+      --got-bg: #3a1a18;
+      --want: #7ddc95;
+      --want-bg: #15301c;
+      --warn: #ffcc4d;
+      --warn-bg: #3a2f10;
+    }
+  }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; background: var(--page); color: var(--text-primary); font: 15px/1.5 var(--sans); }
+  main { max-width: 960px; margin: 0 auto; padding: 40px 20px 80px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -.01em; }
+  h2 { font-size: 17px; margin: 0; letter-spacing: -.01em; overflow-wrap: anywhere; }
+  h3 { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); margin: 18px 0 6px; font-weight: 600; }
+  .lede { color: var(--text-secondary); margin: 0 0 24px; max-width: 64ch; }
+  .label { display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); margin: 0 0 4px; }
+  .inputs { display: grid; grid-template-columns: 1fr; gap: 14px; }
+  @media (min-width: 760px) { .inputs { grid-template-columns: 1fr 1fr; } }
+  textarea {
+    width: 100%; min-height: 230px; resize: vertical; padding: 12px;
+    font: 13px/1.5 var(--mono); color: var(--text-primary);
+    background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px;
+    white-space: pre; overflow: auto;
+  }
+  textarea:focus-visible, button:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .bar { margin: 10px 0 6px; justify-content: space-between; }
+  button {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  }
+  button:hover { background: var(--surface-2); }
+  #status { color: var(--text-secondary); font-size: 13px; }
+  .note { color: var(--text-secondary); font-size: 13px; margin: 0 0 28px; }
+  code { font: 13px/1.45 var(--mono); background: var(--surface-2); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; }
+  code.got { background: var(--got-bg); color: var(--got); }
+  code.want { background: var(--want-bg); color: var(--want); }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px 20px; margin-top: 16px; }
+  .head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .badge { font: 600 11px var(--mono); letter-spacing: .04em; padding: 3px 8px; border-radius: 999px; white-space: nowrap; }
+  .badge.error { background: var(--got-bg); color: var(--got); }
+  .badge.warning { background: var(--warn-bg); color: var(--warn); }
+  .badge.note { background: var(--surface-2); color: var(--text-secondary); margin: 0; }
+  .say { font-size: 16px; margin: 0; max-width: 70ch; }
+  .sub { color: var(--text-secondary); font-size: 13.5px; margin: 6px 0 0; max-width: 78ch; }
+  .sub b { color: var(--text-primary); font-weight: 600; }
+
+  ul.list { margin: 0; padding: 0; list-style: none; }
+  ul.list > li { padding: 12px 0; border-top: 1px solid var(--border); }
+  ul.list > li:first-child { border-top: 0; padding-top: 2px; }
+  .fhead { display: flex; gap: 6px 10px; align-items: baseline; flex-wrap: wrap; }
+  .path { font: 600 13.5px/1.45 var(--mono); overflow-wrap: anywhere; }
+  .file.unowned { border-left: 3px solid var(--got); padding-left: 12px; }
+  .owners { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  .lost { margin: 6px 0 0; padding: 0 0 0 2px; list-style: none; font-size: 13.5px; color: var(--text-secondary); }
+  .lost li { margin-top: 4px; }
+  .src { display: block; font: 12.5px/1.45 var(--mono); background: var(--surface-2); border-radius: 8px; padding: 6px 10px; margin: 6px 0 0; overflow-x: auto; white-space: pre; }
+
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; margin-top: 8px; }
+  th { text-align: left; font-weight: 600; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text-secondary); padding: 4px 10px 4px 0; }
+  td { padding: 7px 10px 7px 0; border-top: 1px solid var(--border); vertical-align: top; overflow-wrap: anywhere; }
+  td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td details { margin-top: 0; }
+  td .p { display: block; font: 12.5px/1.6 var(--mono); }
+
+  details { margin-top: 8px; }
+  summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); }
+  .empty { color: var(--text-secondary); text-align: center; padding: 28px 0; }
+  footer { margin-top: 40px; color: var(--text-secondary); font-size: 13px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>CODEOWNERS Checker</h1>
+  <p class="lede">Paste a GitHub <code>CODEOWNERS</code> file and a list of changed paths. For each path it shows who owns it, which line won, and which earlier lines matched and lost.</p>
+
+  <div class="inputs">
+    <div>
+      <label for="owners" class="label">CODEOWNERS file</label>
+      <textarea id="owners" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="*            @acme/web-leads&#10;*.md         @acme/docs&#10;/apps/checkout/  @acme/payments&#10;…"></textarea>
+    </div>
+    <div>
+      <label for="paths" class="label">File paths, one per line</label>
+      <textarea id="paths" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="apps/checkout/src/pay.ts&#10;README.md&#10;…&#10;&#10;or the output of&#10;git diff --name-only main"></textarea>
+    </div>
+  </div>
+  <div class="row bar">
+    <div class="row">
+      <button id="sample" type="button">Load sample</button>
+      <button id="clear" type="button">Clear</button>
+    </div>
+    <div id="status" role="status" aria-live="polite"></div>
+  </div>
+  <p class="note">The path box also takes the output of <code>git diff --name-only</code>, <code>git diff --name-status</code>, <code>git status --short</code> and <code>git diff --stat</code>; status letters, counts and rename arrows are removed. Paths are case sensitive, as on GitHub. Nothing leaves this tab: the page's Content-Security-Policy blocks every network request.</p>
+
+  <section id="out" aria-label="Results"></section>
+
+  <footer>CODEOWNERS Checker reads the two texts you paste and nothing else. It cannot read your repository, and it cannot tell whether a user or team exists or has write access. <a href="https://github.com/thiraphat-ps-dev/codeowners-checker">Source</a> · <a href="https://thiraphat-ps-dev.github.io/thira-tools/">Thira Tools</a></footer>
+</main>
+
+<script>
+/*core*/
+const CO = (() => {
+  'use strict';
+
+  // GitHub documents "under 3 MB" without saying which megabyte, so the smaller one is used.
+  const SIZE_LIMIT = 3000000;
+
+  // ---------- patterns ----------
+  const reEscape = ch => ch.replace(/[\\^$.*+?()[\]{}|\/-]/g, '\\$&');
+
+  // One path segment of a pattern. Returns null for a segment that is only "**".
+  function segmentRegex(seg) {
+    if (/^\*{2,}$/.test(seg)) return null;
+    if (seg === '*') return '[^/]+';
+    let re = '';
+    for (let i = 0; i < seg.length; i++) {
+      const ch = seg[i];
+      if (ch === '\\' && i + 1 < seg.length) re += reEscape(seg[++i]);
+      else if (ch === '*') { while (seg[i + 1] === '*') i++; re += '[^/]*'; }
+      else if (ch === '?') re += '[^/]';
+      else re += reEscape(ch);
+    }
+    return re;
+  }
+
+  // The shape of a pattern: where it is anchored and how it ends.
+  function shape(pattern) {
+    let p = pattern;
+    const dirOnly = p.length > 1 && p.endsWith('/') && !p.endsWith('\\/');
+    if (dirOnly) p = p.slice(0, -1);
+    const leading = p.startsWith('/');
+    if (leading) p = p.slice(1);
+    const segs = p.split('/');
+    const anchored = leading || segs.length > 1;
+    return { segs, leading, anchored, dirOnly, childrenOnly: !dirOnly && anchored && segs[segs.length - 1] === '*' };
+  }
+
+  function compile(pattern) {
+    if (!pattern || pattern === '/') return null;
+    const s = shape(pattern);
+    if (s.segs.some(x => x === '')) return null; // "a//b" cannot match a path
+    let parts = s.segs.map(segmentRegex);
+    if (!s.anchored && parts[0] !== null) parts.unshift(null);
+    parts = parts.filter((x, i) => !(x === null && parts[i - 1] === null));
+    const last = parts.length - 1;
+    let re = '^';
+    parts.forEach((part, i) => {
+      if (part === null) re += i === last ? '.+' : '(?:.+/)?';
+      else re += part + (i === last ? '' : '/');
+    });
+    if (s.dirOnly) re += '/.+';
+    else if (parts[last] !== null && !s.childrenOnly) re += '(?:/.*)?';
+    return new RegExp(re + '$');
+  }
+
+  const cleanPath = p => p.replace(/^(?:\.\/)+/, '').replace(/^\/+/, '').replace(/\/+$/, '');
+  function matches(pattern, path) {
+    const re = compile(pattern);
+    return !!re && re.test(cleanPath(path));
+  }
+
+  // Plain-English reasons a pattern matches what it matches.
+  function explain(pattern) {
+    const s = shape(pattern), out = [];
+    const last = s.segs[s.segs.length - 1];
+    if (pattern === '*' || pattern === '**') return ['It matches every path.'];
+    if (s.leading) out.push('It starts with /, so it is matched from the repository root only.');
+    else if (s.anchored) out.push('It has a / before the end, so it is matched from the repository root only, as in .gitignore.');
+    else out.push('It has no / before the end, so it matches at any depth.');
+    if (s.dirOnly) out.push('It ends with /, so it matches everything inside that directory, however deep.');
+    else if (s.childrenOnly) out.push('It ends with /*, so it matches direct children only, not files in nested directories.');
+    else if (/^\*{2,}$/.test(last)) out.push('It ends with **, so it matches everything below that point.');
+    else if (/[*?]/.test(last)) out.push('The * stops at each /. A directory whose name fits also brings in everything inside it.');
+    else out.push('It matches a file with that name, and everything inside a directory with that name.');
+    if (s.segs.slice(0, -1).some(x => /^\*{2,}$/.test(x))) out.push('** stands for any number of directories, including none.');
+    return out;
+  }
+
+  // ---------- reading the CODEOWNERS text ----------
+  function ownerKind(t) {
+    if (/^@[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+$/.test(t)) return 'team';
+    if (/^@[A-Za-z0-9_-]+$/.test(t)) return 'user';
+    if (/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(t)) return 'email';
+    return null;
+  }
+  function ownerHint(t) {
+    if (/[,;]/.test(t)) return 'Owners are separated by spaces, not commas.';
+    if (/^[A-Za-z0-9_-]+(\/[A-Za-z0-9._-]+)?$/.test(t)) return 'It is missing the @ in front.';
+    if (/^@[^/]+\/[^/]+\/./.test(t)) return 'A team is written @org/team-name, with one slash.';
+    return 'An owner is @username, @org/team-name or an email address.';
+  }
+  function hasRange(p) {
+    let open = false;
+    for (let i = 0; i < p.length; i++) {
+      if (p[i] === '\\') { i++; continue; }
+      if (p[i] === '[') open = true;
+      else if (p[i] === ']' && open) return true;
+    }
+    return false;
+  }
+  function byteLength(s) {
+    if (s.length * 3 < SIZE_LIMIT) return s.length; // cannot reach the limit; exact count not needed
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff) { n += 4; i++; }
+      else n += 3;
+    }
+    return n;
+  }
+
+  // One line -> pattern, owner words and comment. A space inside a pattern is written "\ ".
+  function splitLine(line) {
+    const s = line.replace(/^\s+/, '');
+    if (!s || s[0] === '#') return null;
+    let i = 0;
+    for (; i < s.length; i++) {
+      if (s[i] === '\\' && i + 1 < s.length) { i++; continue; }
+      if (/\s/.test(s[i])) break;
+    }
+    const pattern = s.slice(0, i), words = [];
+    let comment = null;
+    const rest = s.slice(i).split(/\s+/).filter(Boolean);
+    for (let k = 0; k < rest.length; k++) {
+      if (rest[k][0] === '#') { comment = rest.slice(k).join(' '); break; }
+      words.push(rest[k]);
+    }
+    return { pattern, words, comment };
+  }
+
+  function parseOwners(text) {
+    const rules = [], problems = [];
+    const add = (line, level, code, message, extra) => problems.push(Object.assign({ line, level, code, message }, extra || {}));
+    const src = String(text || '');
+    if (byteLength(src) >= SIZE_LIMIT) add(0, 'error', 'too-large', 'This file is 3 MB or larger. GitHub does not load a CODEOWNERS file over that size, so no owners are shown and no reviews are requested.');
+    src.split(/\r\n|\n|\r/).forEach((raw, idx) => {
+      const parts = splitLine(raw);
+      if (!parts) return;
+      const line = idx + 1, p = parts.pattern;
+      const rule = { line, raw: raw.replace(/\s+$/, ''), pattern: p, owners: [], badOwners: [], comment: parts.comment, skipped: false, re: null };
+      for (const w of parts.words) {
+        const kind = ownerKind(w);
+        if (kind) rule.owners.push({ text: w, kind });
+        else {
+          rule.badOwners.push(w);
+          add(line, 'warning', 'bad-owner', '"' + w + '" is not an owner GitHub can read. ' + ownerHint(w) + ' It is left out of the results below.', { owner: w });
+        }
+      }
+      if (p[0] === '!') {
+        rule.skipped = true;
+        add(line, 'error', 'negation', 'A pattern cannot be negated with ! in CODEOWNERS. This line is left out of the results below. To remove owners from a path, add a later line with the pattern and no owners.');
+      } else if (p.startsWith('\\#')) {
+        rule.skipped = true;
+        add(line, 'error', 'escaped-hash', 'Escaping a leading # with \\ does not work in CODEOWNERS, so a pattern cannot start with #. This line is left out of the results below.');
+      } else if (hasRange(p)) {
+        rule.skipped = true;
+        add(line, 'error', 'range', 'Character ranges in [ ] do not work in CODEOWNERS. This line is left out of the results below. Use ? for the bracketed part, or one line per name.');
+      } else {
+        rule.re = compile(p);
+        if (!rule.re) {
+          rule.skipped = true;
+          add(line, 'error', 'no-match', 'This pattern cannot match any path' + (p === '/' ? ': a single / matches nothing.' : ', because of the empty part between two slashes.'));
+        }
+      }
+      if (!rule.skipped && ownerKind(p) && (p[0] === '@' || !rule.owners.length)) {
+        add(line, 'warning', 'owner-as-pattern', 'The first word on a line is the pattern, and "' + p + '" looks like an owner. The pattern may be missing.');
+      } else if (!rule.skipped && !rule.owners.length && !rule.badOwners.length) {
+        add(line, 'note', 'no-owners', 'This line has no owners. Any path it wins has no code owner, which is how CODEOWNERS removes ownership from a path.');
+      }
+      rules.push(rule);
+    });
+    // The same pattern twice: only the later line counts.
+    const lastSeen = new Map();
+    for (let i = rules.length - 1; i >= 0; i--) {
+      const r = rules[i];
+      if (r.skipped) continue;
+      if (lastSeen.has(r.pattern)) {
+        r.repeatedOn = lastSeen.get(r.pattern);
+        add(r.line, 'warning', 'duplicate', 'The same pattern is on line ' + r.repeatedOn + ', and the later line wins, so the owners on this line are never used. Owners for one pattern have to be on one line.', { later: r.repeatedOn });
+      } else lastSeen.set(r.pattern, r.line);
+    }
+    problems.sort((a, b) => a.line - b.line);
+    return { rules, problems };
+  }
+
+  // ---------- reading the path list ----------
+  function unquote(s) {
+    if (!/^".*"$/.test(s)) return s;
+    const body = s.slice(1, -1);
+    const simple = { n: '\n', t: '\t', '"': '"', '\\': '\\' };
+    let enc = '';
+    for (let i = 0; i < body.length; i++) {
+      if (body[i] === '\\' && /^[0-3][0-7]{2}/.test(body.slice(i + 1, i + 4))) {
+        enc += '%' + parseInt(body.slice(i + 1, i + 4), 8).toString(16).padStart(2, '0');
+        i += 3;
+      } else if (body[i] === '\\' && simple[body[i + 1]] !== undefined) enc += encodeURIComponent(simple[body[++i]]);
+      else enc += encodeURIComponent(body[i]);
+    }
+    try { return decodeURIComponent(enc); } catch (e) { return body; }
+  }
+  // "src/{old => new}/a.js" and "old.js => new.js", as printed by git diff --stat.
+  function renameTarget(s) {
+    const braces = /^(.*)\{(.*) => (.*)\}(.*)$/.exec(s);
+    if (braces) return (braces[1] + braces[3] + braces[4]).replace(/\/{2,}/g, '/');
+    const plain = /^(.+) => (.+)$/.exec(s);
+    return plain ? plain[2] : s;
+  }
+  const STAT = /^\s*(.*?\S)\s+\|\s+(?:\d+(?: [+-]+)?|Bin(?: \d+ -> \d+ bytes)?|Unmerged)$/;
+  const STAT_TOTAL = /^\s*\d+ files? changed(?:, \d+ insertions?\(\+\))?(?:, \d+ deletions?\(-\))?$/;
+  const NAME_STATUS = /^(?:[MADTUX]|[RC]\d*)\t(.+)$/;
+  const STATUS = /^([ MADRCUT?!]{2}) (\S.*)$/;
+  const STATUS_TRIMMED = /^([MADRCUT]) (\S.*)$/;
+  const FORMAT_NAME = { plain: 'plain paths', status: 'git status --short', stat: 'git diff --stat', 'name-status': 'git diff --name-status' };
+
+  function parsePaths(text) {
+    const lines = String(text || '').split(/\r\n|\n|\r/);
+    const paths = [], skipped = [], seen = new Set(), formats = [];
+    const isStatus = l => { const m = STATUS.exec(l); return !!m && m[1] !== '  '; };
+    const anyStatus = lines.some(isStatus);
+    lines.forEach((raw, idx) => {
+      const s = raw.replace(/\s+$/, '');
+      if (!s.trim() || STAT_TOTAL.test(s)) return;
+      let from = 'plain', p = s.trim(), m;
+      if ((m = STAT.exec(s))) { from = 'stat'; p = unquote(renameTarget(m[1])); }
+      else if ((m = NAME_STATUS.exec(s))) { from = 'name-status'; p = unquote(m[1].split('\t').pop()); }
+      else if (isStatus(s) || (anyStatus && STATUS_TRIMMED.test(s))) {
+        m = isStatus(s) ? STATUS.exec(s) : STATUS_TRIMMED.exec(s);
+        from = 'status';
+        p = m[2];
+        if (/[RC]/.test(m[1]) && p.includes(' -> ')) p = p.split(' -> ').pop();
+        p = unquote(p);
+      } else p = unquote(p);
+      if (from === 'stat' && p.startsWith('...')) {
+        skipped.push({ line: idx + 1, text: s.trim(), reason: 'git shortened this path with "...", so the full path is not in the text. Run git diff --stat=200 or use --name-only.' });
+        return;
+      }
+      const dir = /\/$/.test(p);
+      p = cleanPath(p);
+      if (!p) return;
+      if (!formats.includes(from)) formats.push(from);
+      if (seen.has(p)) return;
+      seen.add(p);
+      paths.push({ path: p, line: idx + 1, from, dir });
+    });
+    return { paths, skipped, formats, formatNames: formats.map(f => FORMAT_NAME[f]) };
+  }
+
+  // ---------- the check ----------
+  function check(ownersText, pathsText) {
+    const { rules, problems } = parseOwners(ownersText);
+    const list = parsePaths(pathsText);
+    const active = rules.filter(r => !r.skipped);
+    const stats = new Map(active.map(r => [r, { matched: [], won: 0, coveredBy: new Set() }]));
+    const ownerMap = new Map();
+
+    const files = list.paths.map(f => {
+      const hits = active.filter(r => r.re.test(f.path));
+      const winner = hits.length ? hits[hits.length - 1] : null;
+      for (const r of hits) {
+        const st = stats.get(r);
+        st.matched.push(f.path);
+        if (r === winner) st.won++; else st.coveredBy.add(winner.line);
+      }
+      // owned: has owners. empty: the winning line lists none. invalid: it lists only unreadable ones. none: no line matches.
+      const state = !winner ? 'none' : winner.owners.length ? 'owned' : winner.badOwners.length ? 'invalid' : 'empty';
+      const owners = winner ? winner.owners.map(o => o.text) : [];
+      for (const o of owners) {
+        const key = o.toLowerCase();
+        if (!ownerMap.has(key)) ownerMap.set(key, { owner: o, kind: ownerKind(o), paths: [] });
+        const entry = ownerMap.get(key);
+        if (!entry.paths.includes(f.path)) entry.paths.push(f.path);
+      }
+      return { path: f.path, line: f.line, from: f.from, dir: f.dir, state, owners, winner, losers: hits.slice(0, -1).reverse() };
+    });
+
+    const unused = [];
+    if (files.length) {
+      for (const r of active) {
+        const st = stats.get(r);
+        if (!st.matched.length) unused.push(r);
+        else if (!st.won && !r.repeatedOn) {
+          const by = [...st.coveredBy].sort((a, b) => a - b);
+          problems.push({ line: r.line, level: 'note', code: 'shadowed', by, matched: st.matched.length,
+            message: 'Shadowed here: this line matches ' + st.matched.length + ' of the pasted ' + (st.matched.length === 1 ? 'path' : 'paths') + ' and wins none, because ' + (by.length === 1 ? 'line ' + by[0] + ' matches' : 'lines ' + by.join(', ') + ' match') + ' the same ' + (st.matched.length === 1 ? 'path' : 'paths') + ' later. Other paths could still reach it.' });
+        }
+      }
+      problems.sort((a, b) => a.line - b.line);
+    }
+    const owners = [...ownerMap.values()].map(o => ({ owner: o.owner, kind: o.kind, count: o.paths.length, paths: o.paths }))
+      .sort((a, b) => b.count - a.count || (a.owner < b.owner ? -1 : 1));
+    return {
+      rules, problems, files, owners, unused,
+      unowned: files.filter(f => f.state !== 'owned'),
+      skippedPaths: list.skipped, formats: list.formats, formatNames: list.formatNames
+    };
+  }
+
+  return { SIZE_LIMIT, compile, matches, explain, ownerKind, splitLine, parseOwners, parsePaths, check };
+})();
+if (typeof module !== 'undefined') module.exports = CO;
+
+/*ui*/
+if (typeof document !== 'undefined') (() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+
+  function h(tag, attrs, ...kids) {
+    const el = document.createElement(tag);
+    for (const k in (attrs || {})) {
+      if (k === 'class') el.className = attrs[k];
+      else el.setAttribute(k, attrs[k]);
+    }
+    for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid);
+    return el;
+  }
+  const code = (t, cls) => h('code', cls ? { class: cls } : null, t);
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : (many || one + 's'));
+  const ownerChips = rule => rule.owners.length
+    ? rule.owners.map(o => [' ', code(o.text)])
+    : [' ', h('span', null, rule.badOwners.length ? '(no readable owner)' : '(no owners)')];
+
+  const LEVEL_WORD = { error: 'IGNORED BY GITHUB', warning: 'CHECK', note: 'NOTE' };
+  const FROM_WORD = { status: 'git status', stat: 'git diff --stat', 'name-status': 'git diff --name-status' };
+
+  function fileRow(f) {
+    const li = h('li', { class: 'file' + (f.state === 'owned' ? '' : ' unowned') });
+    const head = h('div', { class: 'fhead' }, h('span', { class: 'path' }, f.path));
+    if (f.state === 'owned') head.append(h('span', { class: 'owners' }, f.owners.map(o => code(o, 'want'))));
+    else head.append(h('span', { class: 'badge error' }, 'NO OWNER'));
+    li.append(head);
+
+    const w = f.winner;
+    if (!w) {
+      li.append(h('p', { class: 'sub' }, 'No line in the CODEOWNERS file matches this path.'));
+    } else {
+      const why = f.losers.length
+        ? ['It is the last of ', plural(f.losers.length + 1, 'line'), ' that match this path, and the last match wins.']
+        : 'It is the only line that matches this path.';
+      li.append(h('p', { class: 'sub' }, h('b', null, 'Line ' + w.line), ' ', code(w.pattern), ' wins. ', why, ' ', CO.explain(w.pattern).join(' ')));
+      if (f.state === 'empty') li.append(h('p', { class: 'sub' }, 'That line lists no owners, which removes the owners an earlier line would have given. Anyone with write access can approve changes to this path.'));
+      if (f.state === 'invalid') li.append(h('p', { class: 'sub' }, 'That line lists ', w.badOwners.map((o, i) => [i ? ', ' : '', code(o, 'got')]), ', which GitHub cannot read as an owner, so nobody is assigned.'));
+    }
+    if (f.dir) li.append(h('p', { class: 'sub' }, 'This is a directory, checked as if it were one path. Files inside it can have other owners; paste them to check each one.'));
+    if (f.losers.length) {
+      li.append(h('details', null,
+        h('summary', null, plural(f.losers.length, 'earlier line') + ' also matched and lost'),
+        h('ul', { class: 'lost' }, f.losers.map(r => h('li', null, 'Line ' + r.line + ' ', code(r.pattern), ownerChips(r))))));
+    }
+    return li;
+  }
+
+  function summaryCard(res) {
+    const n = res.files.length, un = res.unowned.length;
+    const card = h('article', { class: 'card' },
+      h('div', { class: 'head' }, h('h2', null, plural(n, 'path') + ': ' + (n - un) + ' with an owner, ' + un + ' without')));
+    if (res.owners.length) {
+      const tbody = h('tbody');
+      for (const o of res.owners) {
+        tbody.append(h('tr', null,
+          h('td', null, code(o.owner, 'want')),
+          h('td', { class: 'num' }, plural(o.count, 'file')),
+          h('td', null, h('details', null, h('summary', null, 'Show paths'), o.paths.map(p => h('span', { class: 'p' }, p))))));
+      }
+      card.append(h('table', null,
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Owner'), h('th', { scope: 'col' }, 'To review'), h('th', { scope: 'col' }, 'Paths'))), tbody));
+      card.append(h('p', { class: 'sub' }, 'When a path has several owners, GitHub asks all of them, and an approval from any one of them is enough.'));
+    } else {
+      card.append(h('p', { class: 'sub' }, 'None of the pasted paths has a code owner.'));
+    }
+    if (res.skippedPaths.length) {
+      card.append(h('details', null, h('summary', null, plural(res.skippedPaths.length, 'line') + ' in the path list could not be read'),
+        h('ul', { class: 'lost' }, res.skippedPaths.map(s => h('li', null, 'Line ' + s.line + ' ', code(s.text), ' ', s.reason)))));
+    }
+    return card;
+  }
+
+  function problemsCard(res) {
+    if (!res.problems.length) return null;
+    const byLine = new Map(res.rules.map(r => [r.line, r]));
+    const errors = res.problems.filter(p => p.level === 'error').length;
+    return h('article', { class: 'card' },
+      h('div', { class: 'head' }, h('h2', null, plural(res.problems.length, 'thing') + ' to look at in the CODEOWNERS file' + (errors ? ' (' + plural(errors, 'line') + ' GitHub ignores)' : ''))),
+      h('ul', { class: 'list' }, res.problems.map(p => h('li', null,
+        h('div', { class: 'fhead' },
+          h('span', { class: 'badge ' + p.level }, LEVEL_WORD[p.level]),
+          p.line ? h('b', null, 'Line ' + p.line) : h('b', null, 'Whole file')),
+        byLine.has(p.line) ? h('code', { class: 'src' }, byLine.get(p.line).raw) : null,
+        h('p', { class: 'sub' }, p.message)))));
+  }
+
+  function render() {
+    const ownersText = $('owners').value, pathsText = $('paths').value, out = $('out');
+    out.textContent = '';
+    if (!ownersText.trim() && !pathsText.trim()) { $('status').textContent = ''; return; }
+    const res = CO.check(ownersText, pathsText);
+    const n = res.files.length, un = res.unowned.length;
+    const bits = [];
+    if (n) bits.push(plural(n, 'path') + ', ' + un + ' without an owner');
+    if (res.problems.length) bits.push(plural(res.problems.length, 'note') + ' on the file');
+    if (res.formatNames.some(f => f !== 'plain paths')) bits.push('read as ' + res.formatNames.filter(f => f !== 'plain paths').join(' and '));
+    $('status').textContent = bits.join(' · ');
+
+    if (!ownersText.trim()) out.append(h('p', { class: 'empty' }, 'Paste a CODEOWNERS file on the left. Without one, no path has an owner.'));
+    if (n) out.append(summaryCard(res));
+    const probs = problemsCard(res);
+    if (probs) out.append(probs);
+    if (!n) {
+      out.append(h('p', { class: 'empty' }, 'Add file paths on the right to see who owns each one.'));
+      return;
+    }
+    const ordered = res.files.filter(f => f.state !== 'owned').concat(res.files.filter(f => f.state === 'owned'));
+    out.append(h('article', { class: 'card' },
+      h('div', { class: 'head' }, h('h2', null, 'Each path' + (un ? ', the ones without an owner first' : ''))),
+      h('ul', { class: 'list' }, ordered.map(fileRow))));
+    if (res.unused.length) {
+      out.append(h('article', { class: 'card' },
+        h('div', { class: 'head' }, h('h2', null, plural(res.unused.length, 'line') + ' matched none of the pasted paths')),
+        h('p', { class: 'sub' }, 'This is information, not a problem: the lines may match other files in the repository.'),
+        h('details', null, h('summary', null, 'Show ' + (res.unused.length === 1 ? 'it' : 'them')),
+          h('ul', { class: 'lost' }, res.unused.map(r => h('li', null, 'Line ' + r.line + ' ', code(r.pattern), ownerChips(r)))))));
+    }
+  }
+
+  // An imaginary repository, acme/shop-web. The file has a few mistakes on purpose.
+  const SAMPLE_OWNERS = [
+    '# CODEOWNERS for acme/shop-web',
+    '*                            @acme/web-leads',
+    '*.md                         @acme/docs',
+    '',
+    '/apps/checkout/              @acme/payments @acme/frontend',
+    '/apps/storefront/            @acme/frontend',
+    '/apps/storefront/src/i18n/   @acme/localization',
+    '!/apps/storefront/public/    @acme/frontend',
+    '',
+    '/packages/ui/                @acme/design-system',
+    '/packages/ui/*               @acme/frontend   # direct children only',
+    '*.test.ts                    @acme/qa',
+    '',
+    '/infra/                      @acme/platform ops@acme.example',
+    '/infra/sandbox/              # no owner on purpose',
+    '/.github/workflows/          @acme/platform',
+    '/scripts/                    acme/platform',
+    '',
+    '/docs/                       @acme/docs',
+    '/docs/                       @acme/web-leads',
+    ''
+  ].join('\n');
+  const SAMPLE_PATHS = [
+    ' M apps/checkout/src/pay.ts',
+    ' M apps/checkout/src/pay.test.ts',
+    ' M apps/storefront/src/i18n/th.json',
+    'A  apps/storefront/public/logo.svg',
+    ' M packages/ui/package.json',
+    ' M packages/ui/src/Button.tsx',
+    ' M infra/prod/main.tf',
+    ' M infra/sandbox/main.tf',
+    'R  docs/setup.md -> docs/getting-started.md',
+    ' M README.md',
+    '?? scripts/release.sh',
+    ''
+  ].join('\n');
+
+  let timer;
+  const later = () => { clearTimeout(timer); timer = setTimeout(render, 120); };
+  $('owners').addEventListener('input', later);
+  $('paths').addEventListener('input', later);
+  $('sample').addEventListener('click', () => { $('owners').value = SAMPLE_OWNERS; $('paths').value = SAMPLE_PATHS; render(); });
+  $('clear').addEventListener('click', () => { $('owners').value = ''; $('paths').value = ''; render(); $('owners').focus(); });
+})();
+</script>
+</body>
+</html>
