@@ -46,7 +46,7 @@ Taken from GitHub's page [About code owners](https://docs.github.com/en/reposito
 - `!`, `[ ]` and `\#` do not work.
 - CODEOWNERS files must be under 3 MB.
 
-Taken from the gitignore rules, which the GitHub page says CODEOWNERS mostly follows but does not spell out one by one: a `/` in the middle of a pattern anchors it at the root, `*` and `?` stop at `/`, `**` stands for any number of directories, `\` makes the next character literal (so a space in a path is written `\ `), and a name without wildcards matches a file or a whole directory. These rules were compared with `git check-ignore` on generated patterns and paths (`node crosscheck.js`).
+Taken from the gitignore rules, which the GitHub page says CODEOWNERS mostly follows but does not spell out one by one: a `/` in the middle of a pattern anchors it at the root, `*` and `?` stop at `/`, `**` stands for any number of directories, `\` makes the next character literal (so a space in a path is written `\ `), and a name without wildcards matches a file or a whole directory. These rules were compared with `git check-ignore` on generated patterns and paths.
 
 ## Limits
 
@@ -75,13 +75,6 @@ Open `index.html` in a browser, or serve the folder:
 
 ```bash
 python3 -m http.server 4183
-```
-
-Checks, with Node and git installed:
-
-```bash
-node test.js        # the rules above, the docs example, each problem type, each input format
-node crosscheck.js  # the matcher against git check-ignore in a scratch repository
 ```
 
 ## License
